@@ -1,5 +1,5 @@
 const { MongoClient } = require('mongodb');
-const AWS = require('aws-sdk');
+const { S3Client, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 
 // Load environment variables
 require('dotenv').config();
@@ -41,9 +41,11 @@ const cleanup = async () => {
 
         // Clean up S3 test files
         if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
-            const s3 = new AWS.S3({
-                accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-                secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+            const s3 = new S3Client({
+                credentials: {
+                    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+                    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
+                },
                 region: process.env.AWS_REGION || 'us-east-1'
             });
 
@@ -55,9 +57,9 @@ const cleanup = async () => {
                         Prefix: 'test-' // Only test files
                     };
 
-                    const listedObjects = await s3.listObjectsV2(listParams).promise();
+                    const listedObjects = await s3.send(new ListObjectsV2Command(listParams));
 
-                    if (listedObjects.Contents.length > 0) {
+                    if (listedObjects.Contents?.length > 0) {
                         const deleteParams = {
                             Bucket: bucketName,
                             Delete: {
@@ -65,7 +67,7 @@ const cleanup = async () => {
                             }
                         };
 
-                        await s3.deleteObjects(deleteParams).promise();
+                        await s3.send(new DeleteObjectsCommand(deleteParams));
                         console.log(`🗑️  Deleted ${listedObjects.Contents.length} test files from S3`);
                     }
                 } catch (error) {
