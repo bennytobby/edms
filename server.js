@@ -44,17 +44,28 @@ const track = (event, properties) => {
 
 
 /* AWS Connection */
-const AWS = require('aws-sdk');
-// Suppress AWS SDK v2 deprecation warning in development
-if (process.env.NODE_ENV !== 'production') {
-    process.removeAllListeners('warning');
-}
-const s3 = new AWS.S3({
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-    region: process.env.AWS_REGION
-});
+const {
+    S3Client, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand
+} = require('@aws-sdk/client-s3');
+const { Upload } = require('@aws-sdk/lib-storage');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const AWS_BUCKET = process.env.AWS_S3_BUCKET;
+const awsRegion = process.env.AWS_REGION || 'us-east-1';
+const s3 = new S3Client({
+    credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
+    },
+    // Keep the v2 global endpoint in us-east-1 so managed upload URLs retain their host.
+    region: awsRegion === 'us-east-1' &&
+        process.env.AWS_S3_US_EAST_1_REGIONAL_ENDPOINT?.toLowerCase() !== 'regional'
+        ? 'aws-global' : awsRegion,
+    forcePathStyle: Boolean(AWS_BUCKET?.includes('.') || process.env.AWS_ENDPOINT_URL_S3),
+    // The browser sends the file and its Content-Type without a presigned checksum.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    followRegionRedirects: true
+});
 
 
 /* Port Configuration */
@@ -380,7 +391,7 @@ app.use((req, res, next) => {
 });
 
 /* Email Handling */
-const transporter = nodemailer.createTransport({
+const transporter = nodemailer.createTransport(process.env.NODE_ENV === 'test' ? { jsonTransport: true } : {
     service: "gmail",
     auth: {
         user: process.env.EMAIL_USER,
@@ -631,7 +642,7 @@ app.get("/delete/:filename", async (req, res) => {
     try {
         await client.connect();
 
-        await s3.deleteObject({ Bucket: AWS_BUCKET, Key: filename }).promise();
+        await s3.send(new DeleteObjectCommand({ Bucket: AWS_BUCKET, Key: filename }));
 
         await client
             .db(fileCollection.db)
@@ -711,7 +722,8 @@ app.get("/download/:filename", async (req, res) => {
     const params = { Bucket: AWS_BUCKET, Key: filename };
 
     try {
-        const data = await s3.getObject(params).promise();
+        const data = await s3.send(new GetObjectCommand(params));
+        const body = Buffer.from(await data.Body.transformToByteArray());
 
         // Get the original filename from database for proper download name
         await client.connect();
@@ -729,7 +741,7 @@ app.get("/download/:filename", async (req, res) => {
         const sanitizedFilename = sanitizeForHeader(downloadFilename);
 
         res.setHeader("Content-Disposition", `attachment; filename="${sanitizedFilename}"`);
-        res.send(data.Body);
+        res.send(body);
     } catch (err) {
         console.error("S3 download error:", err);
         res.status(500).send("File could not be downloaded.");
@@ -747,7 +759,8 @@ app.get("/view/:filename", async (req, res) => {
     const params = { Bucket: AWS_BUCKET, Key: filename };
 
     try {
-        const data = await s3.getObject(params).promise();
+        const data = await s3.send(new GetObjectCommand(params));
+        const body = Buffer.from(await data.Body.transformToByteArray());
 
         // Get the original filename from database for proper display name
         await client.connect();
@@ -767,7 +780,7 @@ app.get("/view/:filename", async (req, res) => {
         // Set headers for inline viewing (like resume links)
         res.setHeader("Content-Disposition", `inline; filename="${sanitizedFilename}"`);
         res.setHeader("Content-Type", data.ContentType || 'application/octet-stream');
-        res.send(data.Body);
+        res.send(body);
     } catch (err) {
         console.error("S3 view error:", err);
         res.status(500).send("File could not be viewed.");
@@ -1125,7 +1138,7 @@ app.post("/upload", upload.single("document"), async (req, res) => {
     };
 
     try {
-        const s3Result = await s3.upload(s3Params).promise();
+        const s3Result = await new Upload({ client: s3, params: s3Params }).done();
         // Determine file category based on MIME type
         let category = req.body.category;
         if (!category) {
@@ -1310,11 +1323,13 @@ app.post('/api/get-signed-url', async (req, res) => {
         const s3Params = {
             Bucket: AWS_BUCKET,
             Key: s3Key,
-            ContentType: contentType,
-            Expires: 300 // 5 minutes
+            ContentType: contentType
         };
 
-        const signedUrl = s3.getSignedUrl('putObject', s3Params);
+        const signedUrl = await getSignedUrl(s3, new PutObjectCommand(s3Params), {
+            expiresIn: 300,
+            signableHeaders: new Set(['content-type'])
+        });
 
         res.json({
             signedUrl,
@@ -1408,10 +1423,10 @@ app.post('/api/confirm-upload', async (req, res) => {
         const { s3Key, originalName, description, tags, category } = req.body;
 
         // Get file info from S3
-        const s3Object = await s3.headObject({
+        const s3Object = await s3.send(new HeadObjectCommand({
             Bucket: AWS_BUCKET,
             Key: s3Key
-        }).promise();
+        }));
 
         const fileMeta = {
             filename: s3Key,
@@ -1682,10 +1697,10 @@ app.post('/api/delete-user', async (req, res) => {
         // Delete files from S3
         for (const file of userFiles) {
             try {
-                await s3.deleteObject({
+                await s3.send(new DeleteObjectCommand({
                     Bucket: AWS_BUCKET,
                     Key: file.filename
-                }).promise();
+                }));
             } catch (s3Error) {
                 console.error('Error deleting file from S3:', s3Error);
             }

@@ -19,7 +19,7 @@ describe('CI/CD Pipeline Tests', () => {
     describe('Dependencies', () => {
         it('should have all required dependencies', () => {
             const packageJson = require('../../package.json');
-            const requiredDeps = ['express', 'mongodb', 'aws-sdk', 'bcrypt', 'dotenv'];
+            const requiredDeps = ['express', 'mongodb', '@aws-sdk/client-s3', '@aws-sdk/lib-storage', '@aws-sdk/s3-request-presigner', 'bcrypt', 'dotenv'];
 
             requiredDeps.forEach(dep => {
                 expect(packageJson.dependencies[dep]).toBeDefined();

@@ -2,7 +2,7 @@ const request = require('supertest');
 
 // Mock MongoDB, AWS, and bcrypt before importing the app
 jest.mock('mongodb', () => require('../mocks/mongodb.mock'));
-jest.mock('aws-sdk', () => require('../mocks/aws-s3.mock'));
+jest.mock('@aws-sdk/client-s3', () => require('../mocks/aws-s3.mock'));
 jest.mock('bcrypt', () => ({
     compare: jest.fn().mockResolvedValue(true),
     hash: jest.fn().mockResolvedValue('hashed-password')

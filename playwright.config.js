@@ -9,6 +9,7 @@ const port = 3312;
 
 module.exports = defineConfig({
   testDir: "e2e",
+  ...(live ? { testMatch: "smoke.spec.js" } : {}),
   timeout: 30_000,
   retries: live ? 1 : 0,
   workers: 1,
@@ -26,7 +27,7 @@ module.exports = defineConfig({
           url: `http://127.0.0.1:${port}/health`,
           reuseExistingServer: false,
           timeout: 60_000,
-          // Test-only values. S3 and email are never called in these flows.
+          // Test-only values. File tests use a local S3 service.
           env: {
             PORT: String(port),
             MONGO_CONNECTION_STRING:
@@ -38,6 +39,8 @@ module.exports = defineConfig({
             AWS_SECRET_ACCESS_KEY: "test",
             AWS_REGION: "us-east-1",
             AWS_S3_BUCKET: "edms-e2e",
+            AWS_ENDPOINT_URL_S3: "http://127.0.0.1:5012",
+            EMAIL_USER: "edms@example.test",
             SECRET_KEY: "e2e-only-session-secret",
             NODE_ENV: "test",
           },

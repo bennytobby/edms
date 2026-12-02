@@ -75,4 +75,12 @@ jobs:
         cache: 'npm'
     - run: npm ci
     - run: npx playwright install --with-deps chromium
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Start local S3 test service
+      run: |
+        python -m pip install "moto[server]==5.1.22"
+        moto_server -H 127.0.0.1 -p 5012 > /tmp/edms-moto.log 2>&1 &
+        curl --fail --retry 10 --retry-connrefused http://127.0.0.1:5012/
     - run: npm run test:e2e
